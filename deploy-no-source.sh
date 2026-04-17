@@ -1,0 +1,100 @@
+#!/bin/bash
+# ===============================================
+# GIS监控可视化系统 - 不修改源的部署脚本
+# 使用系统默认源，避免镜像源问题
+# ===============================================
+
+set -e
+
+# 颜色定义
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[0;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+echo -e "${BLUE}===============================================${NC}"
+echo -e "${BLUE}GIS监控可视化系统 - 部署脚本${NC}"
+echo -e "${BLUE}===============================================${NC}"
+
+# 检查是否以root用户运行
+if [ "$(id -u)" != "0" ]; then
+    echo -e "${RED}错误：请使用root用户运行此脚本${NC}"
+    exit 1
+fi
+
+echo -e "${YELLOW}步骤1: 更新系统包...${NC}"
+dnf update -y --assumeyes
+
+echo -e "${YELLOW}步骤2: 安装必要依赖...${NC}"
+dnf install -y --assumeyes wget curl tar unzip
+
+echo -e "${YELLOW}步骤3: 添加Docker官方仓库...${NC}"
+dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+
+echo -e "${YELLOW}步骤4: 安装Docker...${NC}"
+dnf install -y --assumeyes docker-ce docker-ce-cli containerd.io docker-compose-plugin
+
+echo -e "${YELLOW}步骤5: 启动Docker服务...${NC}"
+systemctl start docker
+systemctl enable docker
+
+echo -e "${YELLOW}步骤6: 配置Docker镜像加速器...${NC}"
+mkdir -p /etc/docker
+cat > /etc/docker/daemon.json << 'EOF'
+{
+  "registry-mirrors": [
+    "https://docker.m.daocloud.io",
+    "https://docker.1panel.live",
+    "https://dockerhub.icu"
+  ]
+}
+EOF
+systemctl restart docker
+
+echo -e "${YELLOW}步骤7: 创建项目目录...${NC}"
+mkdir -p /opt/cmdb
+cd /opt/cmdb
+
+# 检查项目文件
+if [ ! -f "docker-compose.yml" ]; then
+    echo -e "${RED}错误：docker-compose.yml文件不存在！${NC}"
+    echo -e "${RED}请先将项目文件上传到/opt/cmdb目录${NC}"
+    exit 1
+fi
+
+echo -e "${YELLOW}步骤8: 创建环境变量...${NC}"
+cat > .env << 'EOF'
+FRONTEND_PORT=5000
+BACKEND_PORT=8000
+NEXT_PUBLIC_API_URL=http://localhost:8000
+EOF
+
+echo -e "${YELLOW}步骤9: 配置防火墙...${NC}"
+firewall-cmd --add-port=5000/tcp --permanent
+firewall-cmd --add-port=8000/tcp --permanent
+firewall-cmd --reload
+
+echo -e "${YELLOW}步骤10: 启动服务...${NC}"
+echo -e "${BLUE}清理旧容器...${NC}"
+docker-compose down || true
+
+echo -e "${BLUE}构建并启动服务...${NC}"
+docker-compose up -d --build
+
+echo -e "${YELLOW}步骤11: 等待服务启动...${NC}"
+sleep 15
+
+echo -e "${YELLOW}步骤12: 检查服务状态...${NC}"
+docker-compose ps
+
+# 获取服务器IP
+SERVER_IP=$(hostname -I | awk '{print $1}')
+
+echo -e "${GREEN}===============================================${NC}"
+echo -e "${GREEN}部署完成！${NC}"
+echo -e "${GREEN}===============================================${NC}"
+echo -e "${BLUE}服务地址：${NC}"
+echo -e "${GREEN}前端页面：${NC} http://${SERVER_IP}:5000"
+echo -e "${GREEN}API文档：${NC} http://${SERVER_IP}:8000/docs"
+echo -e "${GREEN}===============================================${NC}"
